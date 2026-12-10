@@ -39,7 +39,7 @@ class Simple_History_Logger extends \Simple_History\Loggers\Logger {
 	public function get_info() {
 		return array(
 			'name'        => __( 'CMS Tree Page View', 'cms-tree-page-view' ),
-			'description' => __( 'Logs pages moved, reparented, or added via the page tree.', 'cms-tree-page-view' ),
+			'description' => __( 'Logs pages moved, reparented, added or duplicated via the page tree.', 'cms-tree-page-view' ),
 			// Simple History renders this as a small "via …" attribution next to
 			// each log row's time (get_log_row_header_using_plugin_output()) and
 			// exposes it as the REST `via` field — so every event this logger
@@ -52,6 +52,7 @@ class Simple_History_Logger extends \Simple_History\Loggers\Logger {
 				'page_moved'        => __( 'Moved "{page_title}" in the page tree', 'cms-tree-page-view' ),
 				'page_type_changed' => __( 'Changed "{page_title}" from {old_post_type} to {new_post_type} via the page tree', 'cms-tree-page-view' ),
 				'page_added'        => __( 'Added new page "{page_title}" via the page tree', 'cms-tree-page-view' ),
+				'page_duplicated'   => __( 'Duplicated "{source_title}" as "{page_title}" via the page tree', 'cms-tree-page-view' ),
 				// Retained so events logged by the previous bulk-add code still
 				// render; no longer emitted (on_pages_added() now logs one
 				// 'page_added' per page — see its docblock).
@@ -67,6 +68,7 @@ class Simple_History_Logger extends \Simple_History\Loggers\Logger {
 							'page_type_changed',
 							'page_added',
 							'pages_added',
+							'page_duplicated',
 						),
 					),
 				),
@@ -82,6 +84,7 @@ class Simple_History_Logger extends \Simple_History\Loggers\Logger {
 	public function loaded(): void {
 		add_action( 'cms_tree_page_view_node_move_finish', array( $this, 'on_node_move_finish' ), 10, 4 );
 		add_action( 'cms_tree_page_view_pages_added', array( $this, 'on_pages_added' ), 10, 4 );
+		add_action( 'cms_tree_page_view_page_duplicated', array( $this, 'on_page_duplicated' ), 10, 2 );
 	}
 
 	/**
@@ -241,5 +244,31 @@ class Simple_History_Logger extends \Simple_History\Loggers\Logger {
 				)
 			);
 		}
+	}
+
+	/**
+	 * Log a page duplicated via the tree (Tree_Mutations::duplicate()).
+	 *
+	 * @param int $new_id    The copy.
+	 * @param int $source_id The page it was copied from.
+	 */
+	public function on_page_duplicated( $new_id, $source_id ) {
+		$copy   = get_post( $new_id );
+		$source = get_post( $source_id );
+
+		if ( ! $copy ) {
+			return;
+		}
+
+		$this->info_message(
+			'page_duplicated',
+			array(
+				'page_title'     => $copy->post_title,
+				'source_title'   => $source ? $source->post_title : '',
+				'post_id'        => (int) $new_id,
+				'source_post_id' => (int) $source_id,
+				'post_type'      => $copy->post_type,
+			)
+		);
 	}
 }

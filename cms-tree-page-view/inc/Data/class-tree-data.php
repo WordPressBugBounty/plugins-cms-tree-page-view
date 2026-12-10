@@ -360,6 +360,10 @@ class Tree_Data {
 	 * password-protected flag, or edit/view links, which a full node would. Mirrors
 	 * get_detail()'s deliberately minimal breadcrumb entries.
 	 *
+	 * The title is sent even for an ancestor the user cannot read (CTPV-62,
+	 * accepted): the client needs the chain to reveal the match, and a title is
+	 * the one fact it discloses.
+	 *
 	 * A child_count of 1 forces hasChildren=true — an ancestor on a match's path
 	 * is a folder by definition; its real count is filled in on the next real
 	 * fetch of that level.
@@ -413,7 +417,9 @@ class Tree_Data {
 		$node = self::build_node( $post, $child_count, $post_type_object );
 
 		// Breadcrumb: get_post_ancestors() returns immediate-parent-first; reverse
-		// to root-first for left-to-right display.
+		// to root-first for left-to-right display. Not filtered through
+		// Post_Visibility: an ancestor the user cannot read still shows its
+		// title (CTPV-62, accepted), but its editUrl is empty without the cap.
 		$ancestors = array();
 		foreach ( array_reverse( get_post_ancestors( $post ) ) as $anc_id ) {
 			// An ancestor id can outlive its post (e.g. hard-deleted outside the

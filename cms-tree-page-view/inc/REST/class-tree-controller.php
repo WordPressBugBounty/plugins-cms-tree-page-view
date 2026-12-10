@@ -193,10 +193,18 @@ class Tree_Controller extends WP_REST_Controller {
 
 		// Then the row: the same visibility rule the listing uses (todo 59), so
 		// anything the tree shows can also be selected. This is deliberately
-		// looser than the old per-post edit_post check — everything sensitive in
-		// the payload (excerpt, previewUrl, editLinks) stays gated on the node's
-		// own canEdit inside get_detail(), so a page the user may read but not
-		// edit yields a read-only card instead of an error.
+		// looser than the old per-post edit_post check. The page's own sensitive
+		// fields (excerpt, previewUrl, editLinks, detailRows) stay gated on the
+		// node's canEdit inside get_detail(), so a page the user may read but
+		// not edit yields a read-only card instead of an error.
+		//
+		// One thing is NOT gated, by decision (CTPV-62): the breadcrumb's
+		// ancestors[].title. Every ancestor's title is returned, including a
+		// parent this user may not see as a row (another author's draft,
+		// pending or private page). The same holds for the ancestor context
+		// nodes of search and status-filter results. Only the title leaks; the
+		// ancestor's editUrl is empty without edit rights, and nothing else
+		// about it (status, author, dates, links) is sent.
 		if ( ! \CMS_Tree_Page_View\Data\Post_Visibility::can_see_post( $post, $obj ) ) {
 			return new WP_Error( 'cms_tpv_forbidden', __( 'You are not allowed to do that.', 'cms-tree-page-view' ), array( 'status' => 403 ) );
 		}

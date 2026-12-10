@@ -7,7 +7,7 @@ Text Domain: cms-tree-page-view
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.7.3
+Stable tag: 2.8.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -149,6 +149,21 @@ Dragging a page to a _different_ level in the hierarchy (making it a child of an
 
 ## Changelog
 
+### 2.8.0 (December 2026)
+
+#### Added
+
+- Duplicate a page from the detail card's Add page menu; the draft copy lands right after it.
+
+#### Fixed
+
+- A page can no longer be moved inside itself or one of its child pages.
+- A page can no longer be moved next to or into a page in the trash.
+
+#### Security
+
+- Moving a page no longer reveals the titles of published posts in post types the user cannot edit.
+
 ### 2.7.3 (November 2026)
 
 #### Fixed
@@ -225,39 +240,6 @@ Dragging a page to a _different_ level in the hierarchy (making it a child of an
 - The tree no longer stretches across the whole screen on a wide monitor, leaving the page details stranded far to the right.
 - The buttons on the page details panel now fit on one row on a laptop, instead of pushing the reorder arrows onto a second line.
 - A narrow browser window no longer squeezes the tree down to a couple of hundred pixels.
-
-### 2.4.1 (August 2026)
-
-#### Changed
-
-- Posts can no longer be dropped inside other posts, which WordPress itself gives you no way to do.
-- Posts nested by an earlier version still show that way in the tree, and can be dragged back out.
-
-#### Fixed
-
-- Reordering by drag-and-drop now works in the tree of a non-hierarchical custom post type.
-- Dragging a new page in from the "Add pages" box works there too.
-- The tree no longer loads forever when the server doesn't answer; it now says so and offers a retry.
-
-### 2.4.0 (August 2026)
-
-#### Added
-
-- Edit and View icons on every row of the tree and the dashboard widget, shown when you hover or focus a page.
-- A page-history icon on each row when Simple History is installed, opening that page's own history.
-- Drafts and pending pages offer Preview where a published page offers View.
-- Press `e` or `v` on the focused page to edit or view it.
-- Page builders and other plugins can add their own row icon through the `cms_tree_page_view_post_edit_links` filter.
-- A one-time tip after your first reorder suggests Simple History for tracking who changed what, if it is not already installed.
-
-#### Changed
-
-- Pages you cannot edit show their title in a muted grey, so you can see what is yours without clicking.
-- The selected page's card now makes the full case for Simple History when it is missing, naming the page you picked.
-
-#### Fixed
-
-- A page you cannot edit no longer shows a pointer cursor as though its title were a link.
 
 ### Older versions
 

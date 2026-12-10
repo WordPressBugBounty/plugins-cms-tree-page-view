@@ -22,6 +22,49 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Tree_Mutations {
 
 	/**
+	 * Meta keys a duplicate never copies: editor locks, slug/date history and
+	 * trash bookkeeping that describe the source post, not its content.
+	 */
+	const DUPLICATE_SKIPPED_META = array(
+		'_edit_lock',
+		'_edit_last',
+		'_wp_old_slug',
+		'_wp_old_date',
+		'_wp_trash_meta_status',
+		'_wp_trash_meta_time',
+		'_wp_desired_post_slug',
+		'_encloseme',
+		'_pingme',
+	);
+
+	/**
+	 * Whether making $new_parent the node's parent would put the node inside
+	 * itself: the new parent is the node, or one of the node's descendants.
+	 *
+	 * Core's wp_check_post_hierarchy_for_loops() would quietly reset the parent
+	 * to 0 instead, so the page would land at the root with an order worked
+	 * out for another level.
+	 *
+	 * @param int $node_id    ID of the node being moved.
+	 * @param int $new_parent ID of the parent it would get (0 = root).
+	 * @return bool
+	 */
+	public static function would_create_loop( $node_id, $new_parent ) {
+		$node_id    = (int) $node_id;
+		$new_parent = (int) $new_parent;
+
+		if ( 0 === $new_parent ) {
+			return false;
+		}
+
+		if ( $new_parent === $node_id ) {
+			return true;
+		}
+
+		return in_array( $node_id, array_map( 'intval', get_post_ancestors( $new_parent ) ), true );
+	}
+
+	/**
 	 * Move a node before, after, or inside a reference node.
 	 *
 	 * Renumbers the destination sibling level to sequential, gap-free menu_order
@@ -79,6 +122,14 @@ class Tree_Mutations {
 			);
 		}
 
+		// Nor next to or into a trashed page: the node would vanish with it.
+		if ( 'trash' === $post_ref_node->post_status ) {
+			return array(
+				'moved'   => false,
+				'message' => 'ref in trash',
+			);
+		}
+
 		if ( ! in_array( $type, array( 'inside', 'before', 'after' ), true ) ) {
 			return array(
 				'moved'   => false,
@@ -90,6 +141,13 @@ class Tree_Mutations {
 		// and joins its level: inside the ref, or alongside it (its parent).
 		$new_post_type = $post_ref_node->post_type;
 		$new_parent    = 'inside' === $type ? (int) $post_ref_node->ID : (int) $post_ref_node->post_parent;
+
+		if ( self::would_create_loop( $node_id, $new_parent ) ) {
+			return array(
+				'moved'   => false,
+				'message' => 'would create a loop',
+			);
+		}
 
 		// The destination level's current display order — the exact array the
 		// client spliced its optimistic move into. For a same-parent reorder the
@@ -320,19 +378,11 @@ class Tree_Mutations {
 
 			if ( 'after' === $post_position ) {
 
-				// +1 beyond $arr_post_names_count (not just enough room for the new
-				// pages): a following sibling can share $ref_post's own menu_order
-				// (ties are common — new pages default to 0), so bumping by exactly
-				// the new-page count would leave it tied with the last new page
-				// instead of unambiguously after it.
-				$ref_index     = array_search( (int) $ref_post->ID, $sibling_ids, true );
-				$following_ids = false === $ref_index ? array() : array_slice( $sibling_ids, $ref_index + 1 );
-
 				// Don't insert into a level we couldn't make room in: the new
 				// pages would tie with, or land before, the siblings that
 				// didn't move. The REST caller reports an empty result as a
 				// failed add.
-				if ( ! Legacy_Query::bump_menu_order_for_ids( $following_ids, $arr_post_names_count + 1 ) ) {
+				if ( ! self::make_room_after( $sibling_ids, (int) $ref_post->ID, $arr_post_names_count ) ) {
 					return array(
 						'created'   => array(),
 						'post_type' => $ref_post->post_type,
@@ -393,6 +443,178 @@ class Tree_Mutations {
 			'created'   => $arr_added_pages_ids,
 			'post_type' => $ref_post->post_type,
 		);
+	}
+
+	/**
+	 * Bump the menu_order of every sibling after the reference node, leaving
+	 * room for $count new posts directly after it.
+	 *
+	 * Bumps by $count + 1, not just $count: a following sibling can share the
+	 * reference's own menu_order (ties are common, new pages default to 0), so
+	 * bumping by exactly the new-post count would leave it tied with the last
+	 * new post instead of unambiguously after it.
+	 *
+	 * @param int[] $sibling_ids The level's ids in display order (sibling_orderby()).
+	 * @param int   $ref_id      Reference node; new posts go right after it.
+	 * @param int   $count       Number of posts about to be inserted.
+	 * @return bool False when the update failed.
+	 */
+	private static function make_room_after( array $sibling_ids, int $ref_id, int $count ): bool {
+		$ref_index     = array_search( $ref_id, $sibling_ids, true );
+		$following_ids = false === $ref_index ? array() : array_slice( $sibling_ids, $ref_index + 1 );
+
+		return Legacy_Query::bump_menu_order_for_ids( $following_ids, $count + 1 );
+	}
+
+	/**
+	 * The ids of one tree level, in the order the tree displays them.
+	 *
+	 * @param string $post_type Post type slug.
+	 * @param int    $parent_id Parent post id (0 = root).
+	 * @return int[]
+	 */
+	private static function level_ids( string $post_type, int $parent_id ): array {
+		$ids = get_posts(
+			array(
+				'post_status'      => 'any',
+				'post_type'        => $post_type,
+				'numberposts'      => -1,
+				'orderby'          => Legacy_Query::sibling_orderby(),
+				'order'            => 'asc',
+				'post_parent'      => $parent_id,
+				'suppress_filters' => false,
+				'fields'           => 'ids',
+			)
+		);
+
+		return array_map( 'intval', $ids );
+	}
+
+	/**
+	 * Duplicate a post as a draft placed directly after it in the tree.
+	 *
+	 * Copies the content fields, every meta value (featured image, page
+	 * template and page-builder data included, minus DUPLICATE_SKIPPED_META and
+	 * whatever the `cms_tree_page_view_duplicate_skipped_meta` filter adds) and
+	 * every taxonomy term. Children are not copied. The copy is always a draft,
+	 * owned by the current user, titled "<title> (Copy)". It runs whether or not
+	 * a dedicated duplicate plugin is active.
+	 *
+	 * Does not check capabilities: the caller must check edit_post on the
+	 * source and the right to add a page after it first.
+	 *
+	 * Fires `cms_tree_page_view_page_duplicated( int $new_id, int $source_id )`
+	 * on success.
+	 *
+	 * @param int $source_id Post to duplicate.
+	 * @return int|null The new post id, or null on failure (missing or trashed
+	 *                  source, failed make-room or insert).
+	 */
+	public static function duplicate( int $source_id ): ?int {
+		$source = $source_id ? get_post( $source_id ) : null;
+
+		if ( ! $source || in_array( $source->post_status, array( 'trash', 'auto-draft', 'inherit' ), true ) ) {
+			return null;
+		}
+
+		$parent_id   = (int) $source->post_parent;
+		$sibling_ids = self::level_ids( $source->post_type, $parent_id );
+
+		if ( ! self::make_room_after( $sibling_ids, (int) $source->ID, 1 ) ) {
+			return null;
+		}
+
+		// Same string and context as the block editor's own Duplicate action
+		// (`_x( '%s (Copy)', 'post' )`), so a copy reads the same either way.
+		$title = sprintf(
+			/* translators: %s: title of the page being duplicated. */
+			_x( '%s (Copy)', 'post', 'cms-tree-page-view' ),
+			$source->post_title
+		);
+
+		// wp_insert_post() unslashes its input, so slash the raw DB values or
+		// backslashes in the content (JSON in a block attribute, say) are lost.
+		$new_id = wp_insert_post(
+			wp_slash(
+				array(
+					'post_type'             => $source->post_type,
+					'post_status'           => 'draft',
+					'post_author'           => get_current_user_id(),
+					'post_parent'           => $parent_id,
+					'menu_order'            => (int) $source->menu_order + 1,
+					'post_title'            => $title,
+					'post_content'          => $source->post_content,
+					'post_content_filtered' => $source->post_content_filtered,
+					'post_excerpt'          => $source->post_excerpt,
+					'post_password'         => $source->post_password,
+					'comment_status'        => $source->comment_status,
+					'ping_status'           => $source->ping_status,
+				)
+			),
+			true
+		);
+
+		if ( is_wp_error( $new_id ) ) {
+			return null;
+		}
+
+		self::copy_meta( (int) $source->ID, (int) $new_id );
+		self::copy_terms( $source, (int) $new_id );
+
+		do_action( 'cms_tree_page_view_page_duplicated', (int) $new_id, (int) $source->ID );
+
+		return (int) $new_id;
+	}
+
+	/**
+	 * Copy every meta value from one post to another, skipping bookkeeping keys.
+	 *
+	 * @param int $from_id Source post id.
+	 * @param int $to_id   Target post id.
+	 * @return void
+	 */
+	private static function copy_meta( int $from_id, int $to_id ): void {
+		/**
+		 * Meta keys a page duplicated from the tree does not copy.
+		 *
+		 * @param string[] $skipped   Meta keys to skip.
+		 * @param int      $from_id   Source post id.
+		 */
+		$skipped = (array) apply_filters( 'cms_tree_page_view_duplicate_skipped_meta', self::DUPLICATE_SKIPPED_META, $from_id );
+
+		$all_meta = get_post_meta( $from_id );
+
+		foreach ( (array) $all_meta as $key => $values ) {
+			if ( in_array( $key, $skipped, true ) ) {
+				continue;
+			}
+
+			// get_post_meta() without a key returns the raw, still-serialized
+			// strings; unserialize so add_post_meta() doesn't serialize twice,
+			// and slash because it unslashes.
+			foreach ( (array) $values as $value ) {
+				add_post_meta( $to_id, $key, wp_slash( maybe_unserialize( $value ) ) );
+			}
+		}
+	}
+
+	/**
+	 * Give a post the same terms as the source, in every taxonomy of its type.
+	 *
+	 * @param \WP_Post $source Source post.
+	 * @param int      $to_id  Target post id.
+	 * @return void
+	 */
+	private static function copy_terms( \WP_Post $source, int $to_id ): void {
+		foreach ( get_object_taxonomies( $source->post_type ) as $taxonomy ) {
+			$term_ids = wp_get_object_terms( $source->ID, $taxonomy, array( 'fields' => 'ids' ) );
+
+			if ( is_wp_error( $term_ids ) || empty( $term_ids ) ) {
+				continue;
+			}
+
+			wp_set_object_terms( $to_id, array_map( 'intval', $term_ids ), $taxonomy );
+		}
 	}
 
 	/**
